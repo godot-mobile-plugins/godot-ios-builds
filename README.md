@@ -16,6 +16,8 @@ Five ZIP archives are attached to every release:
 | `godot-ios-simulator-debug-<version>-<flavor>.zip` | `libgodot.ios.template_debug.arm64.simulator.a` — debug static library for the iOS Simulator. |
 | `godot-ios-simulator-release-<version>-<flavor>.zip` | `libgodot.ios.template_release.arm64.simulator.a` — release static library for the iOS Simulator. |
 
+The library names above are the Godot 4.x ones. Godot 3.x releases contain the same five archives, but the libraries keep the names Godot 3's build system gives them: `libgodot.iphone.opt.debug.arm64.a` (debug) and `libgodot.iphone.opt.arm64.a` (release), with `.simulator` before `.a` in the simulator archives.
+
 All archives preserve the `bin/` directory path from the Godot source tree.
 
 ## Using the archives
