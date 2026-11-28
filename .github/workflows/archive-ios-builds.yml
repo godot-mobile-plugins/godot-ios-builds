@@ -48,6 +48,31 @@ jobs:
         run: |
           set -euo pipefail
 
+          # Succeeds if the release exists in godot-ios-builds and fails if gh
+          # reports "release not found".  Any other error (timeout, rate limit,
+          # 5xx, …) is retried and then aborts the job.  Treating such errors as
+          # "missing" would rebuild a release that already exists, spending about
+          # an hour of macOS runner time before failing at the commit step.
+          release_exists() {
+            local tag="$1" out attempt
+            for attempt in 1 2 3; do
+              if out=$(gh release view "$tag" \
+                         --repo godot-mobile-plugins/godot-ios-builds \
+                         --json tagName 2>&1); then
+                return 0
+              fi
+              if grep -qF "release not found" <<< "$out"; then
+                return 1
+              fi
+              echo "::warning::Could not check release '$tag' (attempt $attempt/3): ${out//$'\n'/ }"
+              if [ "$attempt" -lt 3 ]; then
+                sleep $((attempt * 15))
+              fi
+            done
+            echo "::error::Could not determine whether release '$tag' exists – aborting instead of rebuilding it."
+            exit 1
+          }
+
           MANUAL_VERSION="${{ inputs.version }}"
 
           if [ -n "$MANUAL_VERSION" ]; then
@@ -56,9 +81,7 @@ jobs:
             ALL_TAGS_JSON=$(jq -cn --arg t "$MANUAL_VERSION" '[$t]')
             echo "all_tags=$ALL_TAGS_JSON" >> "$GITHUB_OUTPUT"
 
-            if gh release view "$MANUAL_VERSION" \
-                 --repo godot-mobile-plugins/godot-ios-builds \
-                 > /dev/null 2>&1; then
+            if release_exists "$MANUAL_VERSION"; then
               echo "Release '$MANUAL_VERSION' already exists in godot-mobile-plugins/godot-ios-builds."
               echo "missing_tags=[]"  >> "$GITHUB_OUTPUT"
               echo "all_present=true" >> "$GITHUB_OUTPUT"
@@ -87,9 +110,7 @@ jobs:
 
             while IFS= read -r TAG; do
               echo "Checking '$TAG' in godot-mobile-plugins/godot-ios-builds …"
-              if gh release view "$TAG" \
-                   --repo godot-mobile-plugins/godot-ios-builds \
-                   > /dev/null 2>&1; then
+              if release_exists "$TAG"; then
                 echo "  ✔ present"
               else
                 echo "  ✘ missing – will build"
@@ -204,6 +225,9 @@ jobs:
   #   13. Count .h files and write releases/<version>-<flavor>.json
   #   14. Commit the JSON, push it, and create the git tag on that commit
   #   15. Create the GitHub release and attach all five archives
+  #
+  # The library names above are the Godot 4.x ones.  Godot 3.x builds produce
+  # differently named libraries (see step 1), e.g. libgodot.iphone.opt.debug.arm64.a.
   # -----------------------------------------------------------------------------
   build-headers:
     name: Build archives – ${{ matrix.tag }}
@@ -231,6 +255,17 @@ jobs:
       #   4.5.2-stable -> version=4.5.2   flavor=stable
       #   4.7-dev3     -> version=4.7     flavor=dev3
       #
+      # Also derives the names of the static libraries SCons writes to bin/.
+      # ActionCommons/build-godot always takes Godot 4.x input names and
+      # translates them for 3.x trees (ios -> platform=iphone,
+      # template_debug -> target=release_debug, template_release -> target=release),
+      # so the output files are named after the 3.x arguments:
+      #
+      #                     Godot 4.x                                   Godot 3.x
+      #   device debug      libgodot.ios.template_debug.arm64.a         libgodot.iphone.opt.debug.arm64.a
+      #   device release    libgodot.ios.template_release.arm64.a       libgodot.iphone.opt.arm64.a
+      #   simulator builds  same names with ".simulator" before ".a"    same names with ".simulator" before ".a"
+      #
       - name: Parse version and flavor from tag
         id: parse
         shell: bash
@@ -241,14 +276,49 @@ jobs:
           VERSION="${TAG%-*}"
           # Everything after the last hyphen is the flavor.
           FLAVOR="${TAG##*-}"
+          # Everything before the first dot is the major version.
+          MAJOR="${VERSION%%.*}"
 
-          echo "tag=$TAG"         >> "$GITHUB_OUTPUT"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "flavor=$FLAVOR"   >> "$GITHUB_OUTPUT"
+          case "$MAJOR" in
+            3)
+              LIB_BASE="libgodot.iphone"
+              DEBUG_SUFFIX="opt.debug"
+              RELEASE_SUFFIX="opt"
+              ;;
+            4)
+              LIB_BASE="libgodot.ios"
+              DEBUG_SUFFIX="template_debug"
+              RELEASE_SUFFIX="template_release"
+              ;;
+            *)
+              echo "::error::Unsupported Godot major version '$MAJOR' in tag '$TAG'."
+              exit 1
+              ;;
+          esac
+
+          LIB_DEVICE_DEBUG="${LIB_BASE}.${DEBUG_SUFFIX}.arm64.a"
+          LIB_DEVICE_RELEASE="${LIB_BASE}.${RELEASE_SUFFIX}.arm64.a"
+          LIB_SIMULATOR_DEBUG="${LIB_BASE}.${DEBUG_SUFFIX}.arm64.simulator.a"
+          LIB_SIMULATOR_RELEASE="${LIB_BASE}.${RELEASE_SUFFIX}.arm64.simulator.a"
+
+          {
+            echo "tag=$TAG"
+            echo "version=$VERSION"
+            echo "flavor=$FLAVOR"
+            echo "lib_device_debug=$LIB_DEVICE_DEBUG"
+            echo "lib_device_release=$LIB_DEVICE_RELEASE"
+            echo "lib_simulator_debug=$LIB_SIMULATOR_DEBUG"
+            echo "lib_simulator_release=$LIB_SIMULATOR_RELEASE"
+          } >> "$GITHUB_OUTPUT"
 
           echo "Tag:     $TAG"
           echo "Version: $VERSION"
           echo "Flavor:  $FLAVOR"
+          echo "Libraries (Godot $MAJOR.x):"
+          echo "  $LIB_DEVICE_DEBUG"
+          echo "  $LIB_DEVICE_RELEASE"
+          echo "  $LIB_SIMULATOR_DEBUG"
+          echo "  $LIB_SIMULATOR_RELEASE"
 
       # -- 2. Checkout the godot-ios-builds repository ----------------------------
       #
@@ -318,7 +388,7 @@ jobs:
           VERSION="${{ steps.parse.outputs.version }}"
           FLAVOR="${{ steps.parse.outputs.flavor }}"
           DEST="godot-ios-device-debug-${VERSION}-${FLAVOR}.zip"
-          FILE_NAME="libgodot.ios.template_debug.arm64.a"
+          FILE_NAME="${{ steps.parse.outputs.lib_device_debug }}"
 
           LIB_PATH=$(find ./custom_godot_source -name "$FILE_NAME" 2>/dev/null | head -1)
 
@@ -361,7 +431,7 @@ jobs:
           VERSION="${{ steps.parse.outputs.version }}"
           FLAVOR="${{ steps.parse.outputs.flavor }}"
           DEST="godot-ios-device-release-${VERSION}-${FLAVOR}.zip"
-          FILE_NAME="libgodot.ios.template_release.arm64.a"
+          FILE_NAME="${{ steps.parse.outputs.lib_device_release }}"
 
           LIB_PATH=$(find ./custom_godot_source -name "$FILE_NAME" 2>/dev/null | head -1)
 
@@ -405,7 +475,7 @@ jobs:
           VERSION="${{ steps.parse.outputs.version }}"
           FLAVOR="${{ steps.parse.outputs.flavor }}"
           DEST="godot-ios-simulator-debug-${VERSION}-${FLAVOR}.zip"
-          FILE_NAME="libgodot.ios.template_debug.arm64.simulator.a"
+          FILE_NAME="${{ steps.parse.outputs.lib_simulator_debug }}"
 
           LIB_PATH=$(find ./custom_godot_source -name "$FILE_NAME" 2>/dev/null | head -1)
 
@@ -449,7 +519,7 @@ jobs:
           VERSION="${{ steps.parse.outputs.version }}"
           FLAVOR="${{ steps.parse.outputs.flavor }}"
           DEST="godot-ios-simulator-release-${VERSION}-${FLAVOR}.zip"
-          FILE_NAME="libgodot.ios.template_release.arm64.simulator.a"
+          FILE_NAME="${{ steps.parse.outputs.lib_simulator_release }}"
 
           LIB_PATH=$(find ./custom_godot_source -name "$FILE_NAME" 2>/dev/null | head -1)
 
@@ -566,16 +636,20 @@ jobs:
           DEVICE_RELEASE_ARCHIVE="${{ steps.archive_device_release.outputs.device_release_archive }}"
           SIMULATOR_DEBUG_ARCHIVE="${{ steps.archive_simulator_debug.outputs.simulator_debug_archive }}"
           SIMULATOR_RELEASE_ARCHIVE="${{ steps.archive_simulator_release.outputs.simulator_release_archive }}"
+          LIB_DEVICE_DEBUG="${{ steps.parse.outputs.lib_device_debug }}"
+          LIB_DEVICE_RELEASE="${{ steps.parse.outputs.lib_device_release }}"
+          LIB_SIMULATOR_DEBUG="${{ steps.parse.outputs.lib_simulator_debug }}"
+          LIB_SIMULATOR_RELEASE="${{ steps.parse.outputs.lib_simulator_release }}"
 
           RELEASE_BODY="This release contains build artifacts from the [$TAG](https://github.com/godotengine/godot-builds/releases/tag/$TAG) Godot Release.
 
           **Included archives:**
 
           - \`${HEADER_ARCHIVE}\` — Static and generated C/C++ header files from an iOS build.
-          - \`${DEVICE_DEBUG_ARCHIVE}\` — Static library (\`libgodot.ios.template_debug.arm64.a\`) for iOS device debug builds.
-          - \`${DEVICE_RELEASE_ARCHIVE}\` — Static library (\`libgodot.ios.template_release.arm64.a\`) for iOS device release builds.
-          - \`${SIMULATOR_DEBUG_ARCHIVE}\` — Static library (\`libgodot.ios.template_debug.arm64.simulator.a\`) for iOS simulator debug builds.
-          - \`${SIMULATOR_RELEASE_ARCHIVE}\` — Static library (\`libgodot.ios.template_release.arm64.simulator.a\`) for iOS simulator release builds."
+          - \`${DEVICE_DEBUG_ARCHIVE}\` — Static library (\`${LIB_DEVICE_DEBUG}\`) for iOS device debug builds.
+          - \`${DEVICE_RELEASE_ARCHIVE}\` — Static library (\`${LIB_DEVICE_RELEASE}\`) for iOS device release builds.
+          - \`${SIMULATOR_DEBUG_ARCHIVE}\` — Static library (\`${LIB_SIMULATOR_DEBUG}\`) for iOS simulator debug builds.
+          - \`${SIMULATOR_RELEASE_ARCHIVE}\` — Static library (\`${LIB_SIMULATOR_RELEASE}\`) for iOS simulator release builds."
 
           # Mark every flavor other than "stable" as a pre-release
           # (e.g. dev1, dev2, beta1, rc2, rc5 are all pre-releases).
