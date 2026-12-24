@@ -1,0 +1,98 @@
+name: 🐞 Bug
+description: Report a problem with a release archive or the release workflow
+title: '🐞 '
+type: bug
+labels:
+  - bug
+body:
+  - type: checkboxes
+    attributes:
+      label: Is there an existing issue for this?
+      description: Please search to see if an issue already exists for the bug you encountered.
+      options:
+        - label: I have searched the existing open and closed issues
+          required: true
+        - label: I have starred the repository
+          required: true
+        - label: I have considered donating to [this project](https://github.com/sponsors/cengiz-pz)
+          required: true
+  - type: textarea
+    attributes:
+      label: Current Behavior
+      description: A clear and concise description of what the bug is.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Expected Behavior
+      description: A concise description of what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Steps To Reproduce
+      description: Steps to reproduce the behavior.
+      placeholder: |
+        1. Downloaded 'godot-headers-4.8-stable.zip'
+        2. Added the headers to the include paths of my Xcode project
+        3. Built the project
+        4. Noticed compiler error '...'
+    validations:
+      required: false
+  - type: input
+    id: release
+    attributes:
+      label: Release
+      description: Which release is affected? Enter "all" if every release is affected.
+      placeholder: 4.8-stable
+    validations:
+      required: true
+  - type: dropdown
+    id: archive
+    attributes:
+      label: Affected Archive
+      description: Which archives or parts of the repository are affected?
+      multiple: true
+      options:
+        - godot-headers
+        - godot-ios-device-debug
+        - godot-ios-device-release
+        - godot-ios-simulator-debug
+        - godot-ios-simulator-release
+        - Release page or release notes
+        - Archive Godot iOS Builds workflow
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: xcode_version
+    attributes:
+      label: Xcode Version
+      description: Which version of Xcode are you building with?
+      options:
+        - Xcode 27.x
+        - Xcode 26.x
+        - Xcode (other)
+    validations:
+      required: false
+  - type: dropdown
+    id: macos_version
+    attributes:
+      label: macOS Version
+      description: Which version of macOS are you building on?
+      options:
+        - macOS 27
+        - macOS 26
+        - macOS 15
+        - macOS (other)
+    validations:
+      required: false
+  - type: textarea
+    attributes:
+      label: Anything else?
+      description: |
+        Links? References? Anything that will give more context about the issue you are encountering!
+        Links to workflow runs or build logs help too.
+        Tip: You can attach images or log files by clicking this area to highlight it and then dragging files in.
+    validations:
+      required: false
